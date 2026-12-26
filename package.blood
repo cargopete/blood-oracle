@@ -1,0 +1,6 @@
+Package {
+    name: "blood_oracle"
+    version: "0.1.0"
+    entry: "blood_oracle.main"
+    ffi: Ffi {}
+}

@@ -1,0 +1,147 @@
+namespace blood_oracle
+
+pub const VERSION: str = "0.1.0"
+
+priv fn fail_usage(msg: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("blood-oracle: ${msg}")
+    std.sys.Stdio.eprintln("run 'blood-oracle --help' for usage")
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() > 0 && args[0] == "self-test" {
+        return provide { blood_oracle.effects.Runner = blood_oracle.effects.SystemRunner } { self_test() }
+    }
+    let opts = try { blood_oracle.cli.parse(args)? } catch {
+        blood_oracle.cli.UsageError { msg } => { return fail_usage(msg) }
+    }
+    if opts.help {
+        try { std.sys.Stdio.write_out(blood_oracle.cli.USAGE)? } catch { std.sys.IoError { .. } => { return 2 } }
+        return 0
+    }
+    if opts.version {
+        try { std.sys.Stdio.write_out("blood-oracle ${VERSION}\n")? } catch { std.sys.IoError { .. } => { return 2 } }
+        return 0
+    }
+    let report = try {
+        provide { blood_oracle.effects.Runner = blood_oracle.effects.SystemRunner } {
+            blood_oracle.engine.compare(opts)?
+        }
+    } catch {
+        blood_oracle.engine.EngineError { msg } => {
+            std.sys.Stdio.eprintln("blood-oracle: ${msg}")
+            return 2
+        }
+    }
+    if opts.svg.len() > 0 {
+        let svg = blood_oracle.report.svg(report)
+        let _w = try { std.sys.Fs.write(opts.svg, std.bytes.of_str(svg))? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("blood-oracle: could not write SVG to ${opts.svg}")
+                return 2
+            }
+        }
+    }
+    let rendered = if opts.json { blood_oracle.report.json(report) } else { blood_oracle.report.text(report) }
+    try { std.sys.Stdio.write_out(rendered)? } catch { std.sys.IoError { .. } => { return 2 } }
+    report.exit_code
+}
+
+
+/// Built-in self-test: SHA-256 vectors, identical outputs, differing outputs, binary stdout, regression gate.
+priv fn self_test() -> u8 needs { std.sys.Stdio, blood_oracle.effects.Runner } {
+    let failures: u64 = 0
+    let checks: u64 = 0
+
+    checks += 1
+    if blood_oracle.sha256.hex([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+        std.sys.Stdio.eprintln("ok   sha256 empty vector")
+    } else {
+        failures += 1
+        std.sys.Stdio.eprintln("FAIL sha256 empty vector")
+    }
+    checks += 1
+    if blood_oracle.sha256.hex(std.bytes.of_str("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+        std.sys.Stdio.eprintln("ok   sha256 abc vector")
+    } else {
+        failures += 1
+        std.sys.Stdio.eprintln("FAIL sha256 abc vector")
+    }
+    checks += 1
+    let long = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+    if blood_oracle.sha256.hex(std.bytes.of_str(long)) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" {
+        std.sys.Stdio.eprintln("ok   sha256 multi-block vector")
+    } else {
+        failures += 1
+        std.sys.Stdio.eprintln("FAIL sha256 multi-block vector")
+    }
+
+    let base = blood_oracle.cli.Options { baseline: "printf 'same\\n'", candidate: "echo same", warmup: 1, rounds: 3, name: "", json: true, svg: "", fail_on_diff: true, max_regression_pct: -1.0, help: false, version: false }
+    checks += 1
+    let same = try {
+        blood_oracle.engine.compare(base)?
+    } catch { blood_oracle.engine.EngineError { .. } => { failures += 1; std.sys.Stdio.eprintln("FAIL identical run errored"); return 1 } }
+    if same.parity_ok && same.exit_code == 0 && same.baseline.sha256 == "a6328afc76e9db71da297ebff4b0d3e7a7eb3b01d917c05a6573fef121b6ecb6" {
+        std.sys.Stdio.eprintln("ok   identical outputs: parity_ok true, exit 0, sha256 matches sha256sum vector")
+    } else {
+        failures += 1
+        std.sys.Stdio.eprintln("FAIL identical outputs")
+    }
+
+    let diff = blood_oracle.cli.Options { candidate: "echo different", ..base.clone() }
+    checks += 1
+    let d = try {
+        blood_oracle.engine.compare(diff)?
+    } catch { blood_oracle.engine.EngineError { .. } => { failures += 1; std.sys.Stdio.eprintln("FAIL differing run errored"); return 1 } }
+    if !d.parity_ok && d.exit_code == 1 && d.verdict == "parity_mismatch" {
+        std.sys.Stdio.eprintln("ok   differing outputs: parity_ok false, exit 1")
+    } else {
+        failures += 1
+        std.sys.Stdio.eprintln("FAIL differing outputs")
+    }
+
+    let allowed = blood_oracle.cli.Options { fail_on_diff: false, ..diff.clone() }
+    checks += 1
+    let a = try {
+        blood_oracle.engine.compare(allowed)?
+    } catch { blood_oracle.engine.EngineError { .. } => { failures += 1; std.sys.Stdio.eprintln("FAIL no-fail-on-diff run errored"); return 1 } }
+    if !a.parity_ok && a.exit_code == 0 {
+        std.sys.Stdio.eprintln("ok   --no-fail-on-diff: parity_ok false, exit 0")
+    } else {
+        failures += 1
+        std.sys.Stdio.eprintln("FAIL --no-fail-on-diff")
+    }
+
+    let bin = blood_oracle.cli.Options { baseline: "printf 'a\\377b'", candidate: "printf 'a\\376b'", warmup: 0, ..base.clone() }
+    checks += 1
+    let b = try {
+        blood_oracle.engine.compare(bin)?
+    } catch { blood_oracle.engine.EngineError { .. } => { failures += 1; std.sys.Stdio.eprintln("FAIL binary run errored"); return 1 } }
+    if !b.parity_ok && b.baseline.bytes == 3 && b.baseline.sha256 != b.candidate.sha256 {
+        std.sys.Stdio.eprintln("ok   binary stdout compared byte for byte")
+    } else {
+        failures += 1
+        std.sys.Stdio.eprintln("FAIL binary stdout comparison")
+    }
+
+    let bad = blood_oracle.cli.Options { candidate: "exit 7", ..base.clone() }
+    checks += 1
+    let f = try {
+        blood_oracle.engine.compare(bad)?
+    } catch { blood_oracle.engine.EngineError { .. } => { failures += 1; std.sys.Stdio.eprintln("FAIL failing-command run errored"); return 1 } }
+    if f.exit_code == 4 && f.verdict == "command_failed" && f.candidate.exit_code == 7 {
+        std.sys.Stdio.eprintln("ok   nonzero candidate exit: verdict command_failed, exit 4")
+    } else {
+        failures += 1
+        std.sys.Stdio.eprintln("FAIL failing command detection")
+    }
+
+    if failures == 0 {
+        std.sys.Stdio.eprintln("self-test: ${checks} checks passed")
+        0
+    } else {
+        std.sys.Stdio.eprintln("self-test: ${failures} of ${checks} checks failed")
+        1
+    }
+}

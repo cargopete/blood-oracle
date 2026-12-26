@@ -1,0 +1,114 @@
+namespace blood_oracle.cli
+
+pub struct UsageError {
+    msg: str
+}
+
+pub struct Options {
+    baseline: str
+    candidate: str
+    warmup: u64
+    rounds: u64
+    name: str
+    json: bool
+    svg: str
+    fail_on_diff: bool
+    /// Negative means no regression gate.
+    max_regression_pct: f64
+    help: bool
+    version: bool
+}
+
+pub const USAGE: str = "blood-oracle: differential benchmark and bit-for-bit parity runner, written in Blood\n\nusage:\n  blood-oracle --baseline <cmd> --candidate <cmd> [options]\n  blood-oracle self-test\n\noptions:\n  --baseline <cmd>           shell command for the baseline\n  --candidate <cmd>          shell command for the candidate\n  --warmup <n>               untimed warmup runs per side (default 1)\n  --rounds <n>               measured interleaved rounds (default 10)\n  --name <title>             title for the report and SVG card\n  --json                     print one compact JSON object\n  --svg <path>               write a dark-mode SVG benchmark receipt card\n  --fail-on-diff             exit 1 on parity mismatch (default)\n  --no-fail-on-diff          report parity mismatch but do not fail on it\n  --max-regression-pct <p>   exit 3 if the candidate median is slower by more than p percent\n  -h, --help                 show this help\n  --version                  show the version\n\nexit codes: 0 ok, 1 parity mismatch, 2 usage or runtime error, 3 regression, 4 command failed\n"
+
+priv fn parse_count(flag: str, value: str) -> u64 fails { UsageError } {
+    let n = try { std.num.parse_u64(value)? } catch {
+        std.Malformed { .. } => { fail UsageError { msg: "${flag} needs a non-negative integer, got '${value}'" } },
+        std.Overflow { .. } => { fail UsageError { msg: "${flag} is too large: ${value}" } },
+    }
+    n
+}
+
+priv fn parse_pct(flag: str, value: str) -> f64 fails { UsageError } {
+    let x = try { std.num.parse_f64(value)? } catch {
+        std.Malformed { .. } => { fail UsageError { msg: "${flag} needs a number, got '${value}'" } },
+    }
+    if x < 0.0 { fail UsageError { msg: "${flag} must not be negative" } }
+    x
+}
+
+pub fn parse(args: Vec<str>) -> Options fails { UsageError } {
+    let o = Options { baseline: "", candidate: "", warmup: 1, rounds: 10, name: "", json: false, svg: "", fail_on_diff: true, max_regression_pct: -1.0, help: false, version: false }
+    // std.os.args() excludes the program name, so the first user argument is at 0.
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "--json" {
+            o.json = true
+            i += 1
+            continue
+        }
+        if a == "--fail-on-diff" {
+            o.fail_on_diff = true
+            i += 1
+            continue
+        }
+        if a == "--no-fail-on-diff" {
+            o.fail_on_diff = false
+            i += 1
+            continue
+        }
+        if a == "--help" || a == "-h" {
+            o.help = true
+            i += 1
+            continue
+        }
+        if a == "--version" {
+            o.version = true
+            i += 1
+            continue
+        }
+        let takes_value = a == "--baseline" || a == "--candidate" || a == "--warmup" || a == "--rounds" || a == "--name" || a == "--svg" || a == "--max-regression-pct"
+        if !takes_value { fail UsageError { msg: "unknown argument ${a}" } }
+        if i + 1 >= args.len() { fail UsageError { msg: "missing value for ${a}" } }
+        let v = args[i + 1].clone()
+        if a == "--baseline" {
+            o.baseline = v
+        } else if a == "--candidate" {
+            o.candidate = v
+        } else if a == "--warmup" {
+            o.warmup = parse_count(a, v)?
+        } else if a == "--rounds" {
+            o.rounds = parse_count(a, v)?
+        } else if a == "--name" {
+            o.name = v
+        } else if a == "--svg" {
+            if v.len() == 0 { fail UsageError { msg: "--svg needs a path" } }
+            o.svg = v
+        } else {
+            o.max_regression_pct = parse_pct(a, v)?
+        }
+        i += 2
+    }
+    if o.help || o.version { return o }
+    if o.baseline.len() == 0 { fail UsageError { msg: "--baseline is required" } }
+    if o.candidate.len() == 0 { fail UsageError { msg: "--candidate is required" } }
+    if o.rounds == 0 { fail UsageError { msg: "--rounds must be at least 1" } }
+    if o.rounds > 100000 { fail UsageError { msg: "--rounds is too large" } }
+    if o.warmup > 100000 { fail UsageError { msg: "--warmup is too large" } }
+    o
+}
+
+test "parses flags" {
+    let o = parse(["--baseline", "a", "--candidate", "b", "--rounds", "4", "--json", "--no-fail-on-diff", "--max-regression-pct", "2.5"])?
+    assert o.rounds == 4
+    assert o.json
+    assert !o.fail_on_diff
+    assert o.max_regression_pct == 2.5
+    assert o.warmup == 1
+}
+
+test "rejects missing candidate" {
+    let r = try parse(["--baseline", "a"])
+    assert r.is_err()
+}

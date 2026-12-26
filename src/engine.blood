@@ -1,0 +1,162 @@
+namespace blood_oracle.engine
+
+pub struct Side {
+    cmd: str
+    samples_ns: Vec<u64>
+    summary: blood_oracle.stats.Summary
+    sha256: str
+    bytes: u64
+    exit_code: i64
+    stable: bool
+}
+
+pub struct Diff {
+    first_offset: u64
+    baseline_len: u64
+    candidate_len: u64
+    baseline_byte: i64
+    candidate_byte: i64
+}
+
+pub struct Report {
+    name: str
+    baseline: Side
+    candidate: Side
+    parity_ok: bool
+    diff: Diff
+    rounds: u64
+    warmup: u64
+    speedup: f64
+    regression_pct: f64
+    verdict: str
+    exit_code: u8
+    command_failed: bool
+}
+
+pub struct EngineError {
+    msg: str
+}
+
+priv fn same_bytes(a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+pub fn diff_of(a: Vec<u8>, b: Vec<u8>) -> Diff {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    let at = n
+    for i in 0..n {
+        if a[i] != b[i] {
+            at = i
+            break
+        }
+    }
+    let ab: i64 = if at < a.len() { a[at].to_i64() } else { -1 }
+    let cb: i64 = if at < b.len() { b[at].to_i64() } else { -1 }
+    Diff { first_offset: at, baseline_len: a.len(), candidate_len: b.len(), baseline_byte: ab, candidate_byte: cb }
+}
+
+priv fn run_once(cmd: str) -> blood_oracle.effects.RunResult needs { blood_oracle.effects.Runner } fails { EngineError } {
+    try { blood_oracle.effects.Runner.run_shell(cmd)? } catch {
+        blood_oracle.effects.RunError { msg } => { fail EngineError { msg } }
+    }
+}
+
+/// Runs warmup, then measured rounds in alternating order (ABBA-style interleaving),
+/// checking that every run of each side reproduces the same stdout bytes.
+pub fn compare(opts: blood_oracle.cli.Options) -> Report needs { blood_oracle.effects.Runner } fails { EngineError } {
+    let b_ref: Vec<u8> = []
+    let c_ref: Vec<u8> = []
+    let b_have = false
+    let c_have = false
+    let b_stable = true
+    let c_stable = true
+    let b_exit: i64 = 0
+    let c_exit: i64 = 0
+    let b_samples: Vec<u64> = []
+    let c_samples: Vec<u64> = []
+
+    for _ in 0..opts.warmup {
+        let rb = run_once(opts.baseline)?
+        let rc = run_once(opts.candidate)?
+        if !b_have { b_ref = rb.stdout.clone(); b_have = true } else if !same_bytes(b_ref, rb.stdout) { b_stable = false }
+        if !c_have { c_ref = rc.stdout.clone(); c_have = true } else if !same_bytes(c_ref, rc.stdout) { c_stable = false }
+        if rb.exit_code != 0 && b_exit == 0 { b_exit = rb.exit_code }
+        if rc.exit_code != 0 && c_exit == 0 { c_exit = rc.exit_code }
+    }
+
+    for round in 0..opts.rounds {
+        let baseline_first = round % 2 == 0
+        for step in 0..2 {
+            let do_baseline = if step == 0 { baseline_first } else { !baseline_first }
+            if do_baseline {
+                let r = run_once(opts.baseline)?
+                b_samples.push(r.elapsed_ns)
+                if !b_have { b_ref = r.stdout.clone(); b_have = true } else if !same_bytes(b_ref, r.stdout) { b_stable = false }
+                if r.exit_code != 0 && b_exit == 0 { b_exit = r.exit_code }
+            } else {
+                let r = run_once(opts.candidate)?
+                c_samples.push(r.elapsed_ns)
+                if !c_have { c_ref = r.stdout.clone(); c_have = true } else if !same_bytes(c_ref, r.stdout) { c_stable = false }
+                if r.exit_code != 0 && c_exit == 0 { c_exit = r.exit_code }
+            }
+        }
+    }
+
+    let identical = same_bytes(b_ref, c_ref)
+    let parity_ok = identical && b_stable && c_stable
+    let bs = blood_oracle.stats.summarize(b_samples)
+    let cs = blood_oracle.stats.summarize(c_samples)
+    let sp = blood_oracle.stats.speedup(bs.median_ns, cs.median_ns)
+    let reg = blood_oracle.stats.regression_pct(bs.median_ns, cs.median_ns)
+    let failed = b_exit != 0 || c_exit != 0
+
+    let verdict = "pass"
+    let code: u8 = 0
+    if failed {
+        verdict = "command_failed"
+        code = 4
+    } else if !b_stable || !c_stable {
+        verdict = "unstable_output"
+        code = if opts.fail_on_diff { 1 } else { 0 }
+    } else if !identical {
+        verdict = "parity_mismatch"
+        code = if opts.fail_on_diff { 1 } else { 0 }
+    } else if opts.max_regression_pct >= 0.0 && reg > opts.max_regression_pct {
+        verdict = "regression"
+        code = 3
+    }
+
+    let name = if opts.name.len() == 0 { "blood-oracle" } else { opts.name.clone() }
+    Report {
+        name,
+        baseline: Side { cmd: opts.baseline.clone(), samples_ns: b_samples, summary: bs, sha256: blood_oracle.sha256.hex(b_ref), bytes: b_ref.len(), exit_code: b_exit, stable: b_stable },
+        candidate: Side { cmd: opts.candidate.clone(), samples_ns: c_samples, summary: cs, sha256: blood_oracle.sha256.hex(c_ref), bytes: c_ref.len(), exit_code: c_exit, stable: c_stable },
+        parity_ok,
+        diff: diff_of(b_ref, c_ref),
+        rounds: opts.rounds,
+        warmup: opts.warmup,
+        speedup: sp,
+        regression_pct: reg,
+        verdict,
+        exit_code: code,
+        command_failed: failed,
+    }
+}
+
+test "diff finds first differing byte" {
+    let d = diff_of(std.bytes.of_str("abcd"), std.bytes.of_str("abXd"))
+    assert d.first_offset == 2
+    assert d.baseline_byte == 99
+    assert d.candidate_byte == 88
+}
+
+test "diff on prefix reports length gap" {
+    let d = diff_of(std.bytes.of_str("abc"), std.bytes.of_str("ab"))
+    assert d.first_offset == 2
+    assert d.candidate_byte == -1
+    assert d.candidate_len == 2
+}

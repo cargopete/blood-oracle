@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood 0.0.22
+        run: |
+          set -eu
+          curl -fsSL -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  blood.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.blood-dist"
+          tar -xzf blood.tar.gz -C "$HOME/.blood-dist"
+          BLOOD_BIN=$(find "$HOME/.blood-dist" -type f -name blood | head -n 1)
+          echo "BLOOD=$BLOOD_BIN" >> "$GITHUB_ENV"
+          "$BLOOD_BIN" --version
+      - name: Check, test, build
+        run: |
+          set -eu
+          "$BLOOD" check
+          "$BLOOD" test
+          "$BLOOD" build --release -o blood-oracle
+      - name: Self-test
+        run: sh scripts/self-test.sh ./blood-oracle

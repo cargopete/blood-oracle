@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="540" viewBox="0 0 900 540" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace">
+<rect width="900" height="540" fill="#0b0b0f"/>
+<rect x="0" y="0" width="900" height="6" fill="#dc2626"/>
+<rect x="24" y="24" width="852" height="492" rx="12" fill="#111118" stroke="#2a2a35"/>
+<text x="48" y="70" font-size="28" fill="#dc2626" font-weight="700" xml:space="preserve">bloodrust</text>
+<text x="684" y="68" font-size="14" fill="#9ca3af" font-weight="400" xml:space="preserve">blood-oracle 0.1.0</text>
+<text x="48" y="106" font-size="20" fill="#e5e7eb" font-weight="600" xml:space="preserve">sum of squares 1..2000000: python3 vs perl</text>
+<line x1="48" y1="124" x2="852" y2="124" stroke="#dc2626" stroke-opacity="0.6"/>
+<text x="48" y="156" font-size="15" fill="#9ca3af" font-weight="400" xml:space="preserve">baseline   python3 examples/sum_squares.py 2000000</text>
+<text x="48" y="180" font-size="15" fill="#9ca3af" font-weight="400" xml:space="preserve">candidate  perl examples/sum_squares.pl 2000000</text>
+<text x="300" y="222" font-size="15" fill="#9ca3af" font-weight="600" xml:space="preserve">min ms</text>
+<text x="430" y="222" font-size="15" fill="#9ca3af" font-weight="600" xml:space="preserve">median ms</text>
+<text x="560" y="222" font-size="15" fill="#9ca3af" font-weight="600" xml:space="preserve">p95 ms</text>
+<text x="690" y="222" font-size="15" fill="#9ca3af" font-weight="600" xml:space="preserve">max ms</text>
+<text x="48" y="252" font-size="16" fill="#e5e7eb" font-weight="400" xml:space="preserve">baseline</text>
+<text x="300" y="252" font-size="16" fill="#e5e7eb" font-weight="400" xml:space="preserve">156.013</text>
+<text x="430" y="252" font-size="16" fill="#e5e7eb" font-weight="400" xml:space="preserve">169.552</text>
+<text x="560" y="252" font-size="16" fill="#e5e7eb" font-weight="400" xml:space="preserve">190.709</text>
+<text x="690" y="252" font-size="16" fill="#e5e7eb" font-weight="400" xml:space="preserve">190.709</text>
+<text x="48" y="280" font-size="16" fill="#fca5a5" font-weight="400" xml:space="preserve">candidate</text>
+<text x="300" y="280" font-size="16" fill="#fca5a5" font-weight="400" xml:space="preserve">57.997</text>
+<text x="430" y="280" font-size="16" fill="#fca5a5" font-weight="400" xml:space="preserve">62.684</text>
+<text x="560" y="280" font-size="16" fill="#fca5a5" font-weight="400" xml:space="preserve">72.586</text>
+<text x="690" y="280" font-size="16" fill="#fca5a5" font-weight="400" xml:space="preserve">72.586</text>
+<text x="48" y="336" font-size="34" fill="#dc2626" font-weight="700" xml:space="preserve">2.705x speedup</text>
+<text x="470" y="332" font-size="18" fill="#22c55e" font-weight="700" xml:space="preserve">PARITY OK: bit-for-bit identical</text>
+<text x="48" y="376" font-size="13" fill="#9ca3af" font-weight="400" xml:space="preserve">baseline  sha256 c0fa101d3c0ce35399c83b35bfab095dd6bb1b9a8aa30f157d4fbedf31f0941f</text>
+<text x="48" y="398" font-size="13" fill="#9ca3af" font-weight="400" xml:space="preserve">candidate sha256 c0fa101d3c0ce35399c83b35bfab095dd6bb1b9a8aa30f157d4fbedf31f0941f</text>
+<text x="48" y="432" font-size="16" fill="#e5e7eb" font-weight="600" xml:space="preserve">verdict: pass    rounds: 10    warmup: 2</text>
+<line x1="48" y1="458" x2="852" y2="458" stroke="#2a2a35"/>
+<text x="48" y="490" font-size="15" fill="#dc2626" font-weight="600" xml:space="preserve">bloodrust.dev</text>
+<text x="560" y="490" font-size="13" fill="#6b7280" font-weight="400" xml:space="preserve">differential benchmark receipt</text>
+</svg>

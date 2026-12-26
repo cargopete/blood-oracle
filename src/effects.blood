@@ -1,0 +1,31 @@
+namespace blood_oracle.effects
+
+/// One finished run of a shell command.
+pub struct RunResult {
+    /// Captured stdout, byte for byte.
+    stdout: Vec<u8>
+    /// Exit code, or 128 + signal when the child was killed by a signal.
+    exit_code: i64
+    /// Wall time from spawn to reap, in nanoseconds.
+    elapsed_ns: u64
+}
+
+pub struct RunError {
+    msg: str
+}
+
+/// Runs shell commands and captures their stdout bytes.
+pub service Runner {
+    fn run_shell(cmd: str) -> RunResult fails { RunError };
+}
+
+/// Monotonic nanosecond clock used for wall-clock timing.
+pub service BenchClock {
+    fn now_ns() -> u64;
+}
+
+/// Output sink for reports and diagnostics.
+pub service Emit {
+    fn out(text: str) fails { std.sys.IoError };
+    fn err(text: str) fails { std.sys.IoError };
+}

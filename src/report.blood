@@ -1,0 +1,167 @@
+namespace blood_oracle.report
+
+pub fn ms(ns: f64) -> str {
+    std.text.fmt_f64_fixed(ns / 1000000.0, 3)
+}
+
+pub fn ms_u(ns: u64) -> str {
+    ms(ns.to_f64())
+}
+
+priv fn json_str(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    std.json.push_str(mut b, s)
+    try { b.to_str()? } catch { std.Malformed { .. } => "\"\"" }
+}
+
+priv fn xml(s: str) -> str {
+    let a = s.replace("&", "&amp;")
+    let b = a.replace("<", "&lt;")
+    let c = b.replace(">", "&gt;")
+    let d = c.replace("\"", "&quot;")
+    d.replace("'", "&apos;")
+}
+
+priv fn side_json(s: blood_oracle.engine.Side) -> str {
+    let o = "{\"cmd\":"
+    o.push(json_str(s.cmd))
+    o.push(",\"min_ms\":${ms_u(s.summary.min_ns)}")
+    o.push(",\"median_ms\":${ms(s.summary.median_ns)}")
+    o.push(",\"p95_ms\":${ms_u(s.summary.p95_ns)}")
+    o.push(",\"max_ms\":${ms_u(s.summary.max_ns)}")
+    o.push(",\"sha256\":\"${s.sha256}\"")
+    o.push(",\"stdout_bytes\":${s.bytes}")
+    o.push(",\"exit_code\":${s.exit_code}")
+    o.push(",\"stable\":${s.stable}")
+    o.push("}")
+    o
+}
+
+/// One compact JSON object for agents.
+pub fn json(r: blood_oracle.engine.Report) -> str {
+    let o = "{\"tool\":\"blood-oracle\",\"version\":\"${blood_oracle.VERSION}\",\"name\":"
+    o.push(json_str(r.name))
+    o.push(",\"parity_ok\":${r.parity_ok}")
+    o.push(",\"baseline_sha256\":\"${r.baseline.sha256}\"")
+    o.push(",\"candidate_sha256\":\"${r.candidate.sha256}\"")
+    o.push(",\"baseline_ms\":${ms(r.baseline.summary.median_ns)}")
+    o.push(",\"candidate_ms\":${ms(r.candidate.summary.median_ns)}")
+    o.push(",\"speedup\":${std.text.fmt_f64_fixed(r.speedup, 3)}")
+    o.push(",\"regression_pct\":${std.text.fmt_f64_fixed(r.regression_pct, 2)}")
+    o.push(",\"rounds\":${r.rounds}")
+    o.push(",\"warmup\":${r.warmup}")
+    o.push(",\"verdict\":\"${r.verdict}\"")
+    o.push(",\"exit_code\":${r.exit_code}")
+    o.push(",\"baseline\":")
+    o.push(side_json(r.baseline))
+    o.push(",\"candidate\":")
+    o.push(side_json(r.candidate))
+    if !r.parity_ok {
+        o.push(",\"diff\":{\"first_offset\":${r.diff.first_offset},\"baseline_len\":${r.diff.baseline_len},\"candidate_len\":${r.diff.candidate_len},\"baseline_byte\":${r.diff.baseline_byte},\"candidate_byte\":${r.diff.candidate_byte}}")
+    }
+    o.push("}\n")
+    o
+}
+
+priv fn byte_text(b: i64) -> str {
+    if b < 0 { "end of output" } else { "0x${std.enc.hex_str([b.to_u8()])}" }
+}
+
+priv fn row(label: str, s: blood_oracle.engine.Side) -> str {
+    let line = "  ${label}  min ${ms_u(s.summary.min_ns)} ms  median ${ms(s.summary.median_ns)} ms  p95 ${ms_u(s.summary.p95_ns)} ms  max ${ms_u(s.summary.max_ns)} ms\n"
+    line
+}
+
+/// Human readable report.
+pub fn text(r: blood_oracle.engine.Report) -> str {
+    let o = "blood-oracle: ${r.name}\n"
+    o.push("  baseline:  ${r.baseline.cmd}\n")
+    o.push("  candidate: ${r.candidate.cmd}\n")
+    o.push("  rounds: ${r.rounds} measured, ${r.warmup} warmup, interleaved\n")
+    o.push(row("baseline ", r.baseline))
+    o.push(row("candidate", r.candidate))
+    o.push("  speedup: ${std.text.fmt_f64_fixed(r.speedup, 3)}x (baseline median / candidate median)\n")
+    o.push("  baseline  sha256 ${r.baseline.sha256} (${r.baseline.bytes} bytes)\n")
+    o.push("  candidate sha256 ${r.candidate.sha256} (${r.candidate.bytes} bytes)\n")
+    if r.parity_ok {
+        o.push("  parity: ok, stdout is bit-for-bit identical\n")
+    } else {
+        o.push("  parity: MISMATCH\n")
+        if !r.baseline.stable { o.push("  baseline stdout changed between runs\n") }
+        if !r.candidate.stable { o.push("  candidate stdout changed between runs\n") }
+        if r.baseline.sha256 != r.candidate.sha256 || r.diff.baseline_len != r.diff.candidate_len {
+            o.push("  first difference at byte ${r.diff.first_offset}: baseline ${byte_text(r.diff.baseline_byte)}, candidate ${byte_text(r.diff.candidate_byte)} (lengths ${r.diff.baseline_len} vs ${r.diff.candidate_len})\n")
+        }
+    }
+    if r.command_failed {
+        o.push("  command failed: baseline exit ${r.baseline.exit_code}, candidate exit ${r.candidate.exit_code}\n")
+    }
+    o.push("  verdict: ${r.verdict}\n")
+    o
+}
+
+priv fn svg_text(x: u64, y: u64, size: u64, fill: str, weight: str, content: str) -> str {
+    "<text x=\"${x}\" y=\"${y}\" font-size=\"${size}\" fill=\"${fill}\" font-weight=\"${weight}\" xml:space=\"preserve\">${xml(content)}</text>\n"
+}
+
+priv fn clip(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let cut = s.floor_char_boundary(max - 3)
+    let t: str = s[0..cut]
+    let o = t.clone()
+    o.push("...")
+    o
+}
+
+/// Dark-mode crimson benchmark receipt card.
+pub fn svg(r: blood_oracle.engine.Report) -> str {
+    let mono = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace"
+    let parity = if r.parity_ok { "PARITY OK: bit-for-bit identical" } else { "PARITY MISMATCH" }
+    let parity_color = if r.parity_ok { "#22c55e" } else { "#f97316" }
+    let head = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"900\" height=\"540\" viewBox=\"0 0 900 540\" font-family=\"__MONO__\">\n"
+    let o = head.replace("__MONO__", mono)
+    o.push("<rect width=\"900\" height=\"540\" fill=\"#0b0b0f\"/>\n")
+    o.push("<rect x=\"0\" y=\"0\" width=\"900\" height=\"6\" fill=\"#dc2626\"/>\n")
+    o.push("<rect x=\"24\" y=\"24\" width=\"852\" height=\"492\" rx=\"12\" fill=\"#111118\" stroke=\"#2a2a35\"/>\n")
+    o.push(svg_text(48, 70, 28, "#dc2626", "700", "bloodrust"))
+    let ver = "blood-oracle __V__".replace("__V__", blood_oracle.VERSION)
+    o.push(svg_text(684, 68, 14, "#9ca3af", "400", ver))
+    o.push(svg_text(48, 106, 20, "#e5e7eb", "600", clip(r.name, 62)))
+    o.push("<line x1=\"48\" y1=\"124\" x2=\"852\" y2=\"124\" stroke=\"#dc2626\" stroke-opacity=\"0.6\"/>\n")
+    let bl = "baseline   __C__".replace("__C__", clip(r.baseline.cmd, 68))
+    let cl = "candidate  __C__".replace("__C__", clip(r.candidate.cmd, 68))
+    o.push(svg_text(48, 156, 15, "#9ca3af", "400", bl))
+    o.push(svg_text(48, 180, 15, "#9ca3af", "400", cl))
+
+    let b = r.baseline.summary
+    let c = r.candidate.summary
+    o.push(svg_text(300, 222, 15, "#9ca3af", "600", "min ms"))
+    o.push(svg_text(430, 222, 15, "#9ca3af", "600", "median ms"))
+    o.push(svg_text(560, 222, 15, "#9ca3af", "600", "p95 ms"))
+    o.push(svg_text(690, 222, 15, "#9ca3af", "600", "max ms"))
+    o.push(svg_text(48, 252, 16, "#e5e7eb", "400", "baseline"))
+    o.push(svg_text(300, 252, 16, "#e5e7eb", "400", ms_u(b.min_ns)))
+    o.push(svg_text(430, 252, 16, "#e5e7eb", "400", ms(b.median_ns)))
+    o.push(svg_text(560, 252, 16, "#e5e7eb", "400", ms_u(b.p95_ns)))
+    o.push(svg_text(690, 252, 16, "#e5e7eb", "400", ms_u(b.max_ns)))
+    o.push(svg_text(48, 280, 16, "#fca5a5", "400", "candidate"))
+    o.push(svg_text(300, 280, 16, "#fca5a5", "400", ms_u(c.min_ns)))
+    o.push(svg_text(430, 280, 16, "#fca5a5", "400", ms(c.median_ns)))
+    o.push(svg_text(560, 280, 16, "#fca5a5", "400", ms_u(c.p95_ns)))
+    o.push(svg_text(690, 280, 16, "#fca5a5", "400", ms_u(c.max_ns)))
+
+    let sp = "__S__x speedup".replace("__S__", std.text.fmt_f64_fixed(r.speedup, 3))
+    o.push(svg_text(48, 336, 34, "#dc2626", "700", sp))
+    o.push(svg_text(470, 332, 18, parity_color, "700", parity))
+    let bh = "baseline  sha256 __H__".replace("__H__", r.baseline.sha256)
+    let ch = "candidate sha256 __H__".replace("__H__", r.candidate.sha256)
+    o.push(svg_text(48, 376, 13, "#9ca3af", "400", bh))
+    o.push(svg_text(48, 398, 13, "#9ca3af", "400", ch))
+    let v = "verdict: __V__    rounds: __R__    warmup: __W__".replace("__V__", r.verdict).replace("__R__", std.text.show(r.rounds)).replace("__W__", std.text.show(r.warmup))
+    o.push(svg_text(48, 432, 16, "#e5e7eb", "600", v))
+    o.push("<line x1=\"48\" y1=\"458\" x2=\"852\" y2=\"458\" stroke=\"#2a2a35\"/>\n")
+    o.push(svg_text(48, 490, 15, "#dc2626", "600", "bloodrust.dev"))
+    o.push(svg_text(560, 490, 13, "#6b7280", "400", "differential benchmark receipt"))
+    o.push("</svg>\n")
+    o
+}

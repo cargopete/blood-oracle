@@ -1,0 +1,43 @@
+namespace blood_oracle.run
+
+/// Live runner: `/bin/sh -c <cmd>` with stdout redirected to a temp file, read back as raw bytes.
+/// Redirecting to a file keeps stdout byte exact (captured `str` output would replace invalid UTF-8).
+layer blood_oracle.effects.SystemRunner: blood_oracle.effects.Runner needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    fn run_shell(cmd: str) -> blood_oracle.effects.RunResult fails { blood_oracle.effects.RunError } {
+        let pid = std.sys.Process.pid()
+        let stamp = std.sys.Clock.now()
+        let path = "/tmp/blood-oracle-${pid}-${stamp}.stdout"
+        let c = std.sys.Command {
+            program: "/bin/sh",
+            args: ["-c", cmd.clone()],
+            cwd: "",
+            stdout: std.sys.Stream.File { path: path.clone(), append: false },
+            stderr: std.sys.Stream.Capture,
+            timeout_ns: 0,
+        }
+        let t0 = std.sys.Clock.now()
+        let out = try { std.sys.Process.run_status(c)? } catch {
+            std.sys.IoError { .. } => { fail blood_oracle.effects.RunError { msg: "could not run command: ${cmd}" } }
+        }
+        let t1 = std.sys.Clock.now()
+        let bytes = try { std.sys.Fs.read(path)? } catch {
+            std.sys.IoError { .. } => { fail blood_oracle.effects.RunError { msg: "could not read captured stdout for: ${cmd}" } }
+        }
+        let code: i64 = match out.status {
+            .Code { code } => code.to_i64(),
+            .Signal { number } => 128 + number.to_i64(),
+            .Unknown => -1,
+        }
+        std.os.unlink_quiet(path)
+        blood_oracle.effects.RunResult { stdout: bytes, exit_code: code, elapsed_ns: t1 - t0 }
+    }
+}
+
+layer blood_oracle.effects.LiveBenchClock: blood_oracle.effects.BenchClock needs { std.sys.Clock } {
+    fn now_ns() -> u64 { std.sys.Clock.now() }
+}
+
+layer blood_oracle.effects.StdioEmit: blood_oracle.effects.Emit needs { std.sys.Stdio } {
+    fn out(text: str) fails { std.sys.IoError } { std.sys.Stdio.write_out(text)? }
+    fn err(text: str) fails { std.sys.IoError } { std.sys.Stdio.eprintln(text) }
+}
